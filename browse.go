@@ -39,7 +39,7 @@ func (c *browseCommand) Run(args []string) int {
 	}
 
 	url := radiko.GetTimeshiftURL(stationID, startTime)
-	cmd := exec.Command("open", url)
+	cmd := exec.Command("xdg-open", url)
 	if err := cmd.Run(); err != nil {
 		c.ui.Error(fmt.Sprintf(
 			"Failed to open browser: %s", err))

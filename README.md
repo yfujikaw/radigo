@@ -52,7 +52,13 @@ $ open $PWD/output/20180401010000-LFR.aac
 ```bash
 $ make installdeps
 $ make build
-$ radigo help
+$ ./radigo help
+```
+
+If you want to run `radigo` directly, install it to your PATH:
+
+```bash
+$ go install ./cmd/radigo
 ```
 
 Or release binaries are available on [the releases page](https://github.com/yyoshiki41/radigo/releases).

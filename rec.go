@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,6 +44,10 @@ func (c *recCommand) Run(args []string) int {
 	if err != nil {
 		c.ui.Error(fmt.Sprintf(
 			"Invalid start time format '%s': %s", start, err))
+		return 1
+	}
+	if err := validateTimeshiftStartTime(startTime); err != nil {
+		c.ui.Error(err.Error())
 		return 1
 	}
 	if fileType != AudioFormatAAC && fileType != AudioFormatMP3 {
@@ -92,25 +97,32 @@ func (c *recCommand) Run(args []string) int {
 		return 1
 	}
 
-	go func() {
-		pg, err := client.GetProgramByStartTime(ctx, stationID, startTime)
-		if err != nil {
-			ctxCancel()
-			c.ui.Error(fmt.Sprintf(
-				"Failed to get the program: %s", err))
-		}
-
-		table := tablewriter.NewWriter(os.Stdout)
-		table.SetHeader([]string{"STATION ID", "TITLE"})
-		table.Append([]string{stationID, pg.Title})
-		fmt.Print("\n")
-		table.Render()
-	}()
+	pg, err := client.GetProgramByStartTime(ctx, stationID, startTime)
+	if err != nil {
+		c.ui.Error(fmt.Sprintf(
+			"Failed to get the program: %s", err))
+		return 1
+	}
+	table := tablewriter.NewWriter(os.Stdout)
+	table.SetHeader([]string{"STATION ID", "TITLE"})
+	table.Append([]string{stationID, pg.Title})
+	fmt.Print("\n")
+	table.Render()
 
 	uri, err := client.TimeshiftPlaylistM3U8(ctx, stationID, startTime)
 	if err != nil {
+		// Fallback for API contract changes observed in browser playback flow.
+		if strings.Contains(err.Error(), "illegal parameter") {
+			chunklist, compatErr := getTimeshiftChunklistCompat(ctx, client, stationID, pg, 0)
+			if compatErr == nil {
+				return c.recordFromChunklist(ctx, output, chunklist)
+			}
+			c.ui.Error(fmt.Sprintf(
+				"Failed to get playlist.m3u8: %s", describeTimeshiftError(fmt.Errorf("%v | compat retry failed: %v", err, compatErr), startTime)))
+			return 1
+		}
 		c.ui.Error(fmt.Sprintf(
-			"Failed to get playlist.m3u8: %s", err))
+			"Failed to get playlist.m3u8: %s", describeTimeshiftError(err, startTime)))
 		return 1
 	}
 
@@ -120,6 +132,20 @@ func (c *recCommand) Run(args []string) int {
 			"Failed to get chunklist: %s", err))
 		return 1
 	}
+	if shouldExpandChunklist(pg, chunklist) {
+		expanded, compatErr := getTimeshiftChunklistCompat(ctx, client, stationID, pg, 0)
+		if compatErr != nil {
+			c.ui.Error(fmt.Sprintf(
+				"Failed to expand timeshift chunks: %s", compatErr))
+			return 1
+		}
+		chunklist = expanded
+	}
+
+	return c.recordFromChunklist(ctx, output, chunklist)
+}
+
+func (c *recCommand) recordFromChunklist(ctx context.Context, output *OutputConfig, chunklist []string) int {
 
 	aacDir, err := output.TempAACDir()
 	if err != nil {
@@ -174,3 +200,50 @@ Options:
   -output,o=aac            Output file type (aac, mp3)
 `)
 }
+
+func validateTimeshiftStartTime(start time.Time) error {
+	now := time.Now().In(location)
+	if start.After(now) {
+		return fmt.Errorf("start time is in the future: %s", start.In(location).Format(datetimeLayout))
+	}
+
+	// Radiko TimeFree generally allows replay within about one week.
+	// Fail fast here to avoid opaque XML errors from the upstream API.
+	const availableWindow = 8 * 24 * time.Hour
+	if now.Sub(start) > availableWindow {
+		return fmt.Errorf(
+			"start time is too old for TimeFree: %s (TimeFree replay window is usually about 1 week)",
+			start.In(location).Format(datetimeLayout),
+		)
+	}
+	return nil
+}
+
+func describeTimeshiftError(err error, start time.Time) string {
+	msg := err.Error()
+	if strings.Contains(msg, "expected element type <radiko> but have <Error>") {
+		return fmt.Sprintf(
+			"radiko API returned an error response for start=%s; the program may be outside the TimeFree replay window or unavailable in your area",
+			start.In(location).Format(datetimeLayout),
+		)
+	}
+	if strings.Contains(msg, "illegal parameter") || strings.Contains(msg, "status=405") {
+		return fmt.Sprintf(
+			"radiko API rejected the playlist request for start=%s; API parameters may have changed or the program may not be streamable now (%s)",
+			start.In(location).Format(datetimeLayout),
+			msg,
+		)
+	}
+	return msg
+}
+
+func shouldExpandChunklist(pg *radiko.Prog, chunklist []string) bool {
+	durSec, err := strconv.Atoi(pg.Dur)
+	if err != nil || durSec <= 0 {
+		return false
+	}
+	// New timeshift API can return only a short 15s playback window.
+	// If the chunk count is much smaller than expected, fetch with seek windows.
+	return len(chunklist)*8 < durSec
+}
+

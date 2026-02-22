@@ -15,5 +15,7 @@ require (
 	github.com/mitchellh/cli v0.0.0-20180406011036-c54c85e9bd49
 	github.com/olekukonko/tablewriter v0.0.0-20160923125401-bdcc175572fd
 	github.com/posener/complete v1.1.1 // indirect
-	github.com/yyoshiki41/go-radiko v0.8.0
+	github.com/yyoshiki41/go-radiko v0.9.0
 )
+
+replace github.com/yyoshiki41/go-radiko => github.com/yfujikaw/go-radiko v0.0.0-20260222135622-71ecad932040
