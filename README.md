@@ -13,6 +13,40 @@ Record the [radiko.jp](http://radiko.jp/) program.
 **Please do not use this project for commercial use. Only for your personal, non-commercial use.**</br>
 **個人での視聴の目的以外で利用しないでください.**
 
+## Radiko API仕様変更への対応
+
+2026年の radiko API 仕様変更により、従来の TimeFree 録音フローでは以下のエラーが発生するようになりました。
+
+- `Failed to get playlist.m3u8: #EXTM3U absent`
+- `illegal parameter`
+- 取得できても 15 秒程度しか保存されない
+
+このリポジトリでは、`go-radiko` 側と `radigo` 側の両方で対応しています。
+
+### go-radiko 側で必要になった修正
+
+- `playlist.m3u8` 呼び出し時のクエリパラメータ追加/更新
+  - `start_at`, `end_at`, `preroll`, `lsid`, `type` など
+- `v3/station/stream/pc_html5/{station}.xml` から `playlist_create_url` を取得
+- 新しいヘッダ要件への対応
+  - `Origin`, `Referer`, `X-Radiko-AreaId` など
+- `GET` / `POST` のフォールバックと、エラーメッセージの詳細化
+
+※ `go-radiko` は `github.com/yfujikaw/go-radiko` の更新版を利用しています。
+
+### radigo 側で対応した内容
+
+- 新 API で短いプレイリスト（約15秒窓）が返るケースに対応
+- `seek` を使ってプレイリストを走査し、番組全体のセグメントを収集
+- 収集範囲は番組メタ情報 (`Prog.Dur`) を基準に制御
+- 取得セグメントの重複を除去して連結品質を安定化
+- エラーメッセージを改善し、原因切り分けしやすく変更
+
+### 運用上の注意
+
+- `radigo` コマンドで最新版を使うため、更新後は `go install ./cmd/radigo` を実行してください。
+- `rec` では `ffmpeg` が必要です（未導入の場合は concat で失敗します）。
+
 ## Installation
 
 ### Docker images
